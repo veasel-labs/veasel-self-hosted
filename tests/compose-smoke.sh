@@ -14,14 +14,14 @@ done
 SMOKE_PORT="${VEASEL_SMOKE_PORT:-14097}"
 PROJECT_NAME="veasel-smoke-$$"
 SMOKE_ENV="$(mktemp)"
-CONTAINER_TAG="smoke-$$"
+LOCAL_SRC_TAR="${ROOT_DIR}/veasel-local-src.tar.gz"
 
 cleanup() {
   local rc=$?
   docker compose -p "$PROJECT_NAME" --env-file "$SMOKE_ENV" -f docker-compose.yml --profile runner down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -f "$SMOKE_ENV"
-  if [ -n "${BUILT_LOCAL_IMAGES:-}" ]; then
-    docker rmi -f "veasel-server:${CONTAINER_TAG}" "veasel-runner:${CONTAINER_TAG}" >/dev/null 2>&1 || true
+  rm -f "$SMOKE_ENV" "$LOCAL_SRC_TAR"
+  if [ -n "${VEASEL_SRC_DIR:-}" ]; then
+    docker rmi -f "veasel-server:${IMAGE_TAG}" "veasel-runner:${IMAGE_TAG}" >/dev/null 2>&1 || true
   fi
   exit "$rc"
 }
@@ -39,19 +39,23 @@ if [ -n "${VEASEL_SRC_DIR:-}" ]; then
     echo "VEASEL_SRC_DIR does not exist: $VEASEL_SRC_DIR" >&2
     exit 1
   fi
-  echo "Building smoke images from local Veasel checkout: $VEASEL_SRC_DIR"
-  docker build \
-    --build-context "veasel_src=${VEASEL_SRC_DIR}" \
-    -t "veasel-server:${CONTAINER_TAG}" \
-    -f Dockerfile .
-  docker build \
-    --build-context "veasel_src=${VEASEL_SRC_DIR}" \
-    -t "veasel-runner:${CONTAINER_TAG}" \
-    -f Dockerfile.runner .
-  SERVER_IMAGE="veasel-server"
-  RUNNER_IMAGE="veasel-runner"
-  IMAGE_TAG="${CONTAINER_TAG}"
-  BUILT_LOCAL_IMAGES=1
+  echo "Packaging local Veasel source from: $VEASEL_SRC_DIR"
+  (
+    cd "$VEASEL_SRC_DIR"
+    # shellcheck disable=SC2035
+    tar \
+      --exclude='.git' \
+      --exclude='desktop/node_modules' \
+      --exclude='desktop/target' \
+      --exclude='desktop/dist' \
+      --exclude='desktop/playwright-report' \
+      --exclude='desktop/test-results' \
+      --exclude='tui/node_modules' \
+      --exclude='dist' \
+      -czf "$LOCAL_SRC_TAR" \
+      .v-version v.mod extensions static desktop *.v *.c *.h
+  )
+  IMAGE_TAG="smoke-$$"
 fi
 
 cat > "$SMOKE_ENV" <<EOF
@@ -74,8 +78,9 @@ dc() {
   docker compose -p "$PROJECT_NAME" --env-file "$SMOKE_ENV" -f docker-compose.yml "$@"
 }
 
-if [ -z "${BUILT_LOCAL_IMAGES:-}" ] && [ "${VEASEL_SKIP_BUILD:-0}" != "1" ]; then
-  dc build veasel-server veasel-runner
+if [ "${VEASEL_SKIP_BUILD:-0}" != "1" ]; then
+  dc build veasel-server
+  dc build veasel-runner
 fi
 
 echo "Starting veasel-server on 127.0.0.1:${SMOKE_PORT} ..."
@@ -113,7 +118,7 @@ org_resp="$(curl -fsS -X POST "${BASE_URL}/v1/orgs" \
   -H "$auth_hdr" \
   -H "Content-Type: application/json" \
   -d '{"slug":"smoke-corp","name":"Smoke Corp"}')"
-org_id="$(echo "$org_resp" | jq -er '.id // .org.id')"
+org_id="$(echo "$org_resp" | jq -er '.organization.id // .id')"
 
 echo "4) Creating shared fleet / squad ..."
 fleet_resp="$(curl -fsS -X POST "${BASE_URL}/v1/fleets" \
@@ -146,8 +151,8 @@ echo "5) Creating and sharing project ..."
 proj_resp="$(curl -fsS -X POST "${BASE_URL}/v1/projects" \
   -H "$auth_hdr" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Smoke Project","workspace":"/var/lib/veasel/smoke-project"}')"
-project_id="$(echo "$proj_resp" | jq -er '.id // .project.id')"
+  -d '{"name":"Smoke Project","workspace":"/var/lib/veasel","directories":["/var/lib/veasel"]}')"
+project_id="$(echo "$proj_resp" | jq -er '.project.id // .id')"
 
 curl -fsS -X PUT "${BASE_URL}/v1/projects/${project_id}/sharing" \
   -H "$auth_hdr" \
@@ -209,23 +214,27 @@ if [ -z "$lease_id" ]; then
   exit 1
 fi
 
-echo "9) Waiting for runner node to claim lease ${lease_id} ..."
-lease_claimed=false
+echo "9) Waiting for runner node to execute and complete lease ${lease_id} ..."
+lease_done=false
 for _ in $(seq 1 30); do
-  leases_json="$(curl -fsS "${BASE_URL}/v1/nodes/${node_id}/leases" -H "$auth_hdr" 2>/dev/null || true)"
+  leases_json="$(curl -fsS "${BASE_URL}/v1/nodes?org_id=${org_id}&include_leases=1" -H "$auth_hdr" 2>/dev/null || true)"
   if [ -n "$leases_json" ] && echo "$leases_json" | jq -e --arg lid "$lease_id" '
-    (.leases // .) | map(select(.id == $lid and (.status == "leased" or .status == "running" or .status == "completed" or .status == "failed"))) | length >= 1
+    (.leases // []) | map(select(.id == $lid and (.status == "completed" or .status == "running" or .status == "leased"))) | length >= 1
   ' >/dev/null 2>&1; then
-    lease_claimed=true
+    lease_done=true
     break
   fi
   sleep 2
 done
 
-if [ "$lease_claimed" != "true" ]; then
+if [ "$lease_done" != "true" ]; then
   echo "Lease ${lease_id} was not claimed by veasel-runner in time." >&2
   dc --profile runner logs --tail=50 veasel-runner >&2 || true
   exit 1
 fi
 
-echo "Compose smoke test passed: health, readyz, web UI, org, fleet, project sharing, runner heartbeat, and lease claim verified."
+echo "10) Verifying enterprise audit log entry ..."
+audit_json="$(curl -fsS "${BASE_URL}/v1/audit?org_id=${org_id}&limit=20" -H "$auth_hdr")"
+echo "$audit_json" | jq -e '(.entries // .audit // []) | map(select(.action == "fleet.launched_remote")) | length >= 1' >/dev/null
+
+echo "Compose smoke test passed: health, readyz, web UI, org, fleet, project sharing, runner heartbeat, lease execution, and audit log verified."

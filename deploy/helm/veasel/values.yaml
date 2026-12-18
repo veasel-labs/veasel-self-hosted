@@ -52,7 +52,8 @@ server:
     oidc:
       issuer: ""
       clientId: ""
-      jwksUrl: ""
+      es256PublicKey: ""
+      jwksJson: ""
 
   service:
     type: ClusterIP

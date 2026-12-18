@@ -1,22 +1,25 @@
-# syntax=docker/dockerfile:1.7
-
 ARG VEASEL_REPO=https://github.com/veasel-labs/veasel.git
 ARG VEASEL_REF=main
 ARG VEASEL_VERSION=0.1.0-selfhosted
 
-# Stage 1: Fetch Veasel source (overrideable with `--build-context veasel_src=/path/to/veasel`)
+# Stage 1: Fetch Veasel source (or extract veasel-local-src.tar.gz when provided)
 FROM debian:bookworm-slim AS veasel_src
 ARG VEASEL_REPO
 ARG VEASEL_REF
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates \
-        git \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-RUN git init /src \
-    && git remote add origin "${VEASEL_REPO}" \
-    && git fetch --depth 1 origin "${VEASEL_REF}" \
-    && git checkout FETCH_HEAD
+COPY .gitignore veasel-local-src.tar.g[z] /tmp/local-src/
+RUN if [ -f /tmp/local-src/veasel-local-src.tar.gz ]; then \
+        tar -xzf /tmp/local-src/veasel-local-src.tar.gz -C /src; \
+    else \
+        apt-get update && apt-get install -y --no-install-recommends \
+            ca-certificates \
+            git \
+        && rm -rf /var/lib/apt/lists/* \
+        && git init /src \
+        && git remote add origin "${VEASEL_REPO}" \
+        && git fetch --depth 1 origin "${VEASEL_REF}" \
+        && git checkout FETCH_HEAD; \
+    fi
 
 # Stage 2: Build Desktop Web UI static assets
 FROM node:22.22.0-bookworm-slim AS web-builder
@@ -24,7 +27,16 @@ RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 WORKDIR /src/desktop
 COPY --from=veasel_src /src/desktop/package.json /src/desktop/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
-COPY --from=veasel_src /src/desktop ./
+COPY --from=veasel_src /src/desktop/index.html \
+    /src/desktop/tsconfig.json \
+    /src/desktop/vite.config.mts \
+    /src/desktop/vite-plugin-eslint.d.ts \
+    /src/desktop/eslint.config.mjs \
+    /src/desktop/.prettierrc.js \
+    /src/desktop/vulpi.config.json \
+    ./
+COPY --from=veasel_src /src/desktop/public ./public
+COPY --from=veasel_src /src/desktop/src ./src
 RUN pnpm build
 
 # Stage 3: Build V compiler at pinned commit and compile static-SQLite veasel binary
@@ -42,15 +54,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=veasel_src /src/.v-version /tmp/.v-version
 RUN V_COMMIT="$(tr -d '[:space:]' < /tmp/.v-version)" \
-    && git clone https://github.com/vlang/v.git /opt/v \
+    && git clone --filter=blob:none https://github.com/vlang/v.git /opt/v \
     && cd /opt/v \
     && git checkout "${V_COMMIT}" \
-    && make \
+    && V_TS="$(git show -s --format=%ct "${V_COMMIT}")" \
+    && git clone --filter=blob:none https://github.com/vlang/vc.git /opt/v/vc \
+    && VC_COMMIT="$(git -C /opt/v/vc rev-list -n 1 --before="${V_TS}" HEAD)" \
+    && git -C /opt/v/vc checkout "${VC_COMMIT}" \
+    && make local=1 CC=clang V_CI_REPORT_TCC=0 \
+    && make latest_tcc \
     && ln -sf /opt/v/v /usr/local/bin/v \
-    && v run /opt/v/vlib/db/sqlite/install_thirdparty_sqlite.vsh
+    && v run /opt/v/vlib/db/sqlite/install_thirdparty_sqlite.vsh \
+    && rm -rf /opt/v/.git /opt/v/vc /opt/v/thirdparty/tcc/.git
 
 WORKDIR /src
-COPY --from=veasel_src /src ./
+COPY --from=veasel_src /src/*.v /src/*.c /src/*.h /src/v.mod /src/.v-version ./
+COPY --from=veasel_src /src/extensions ./extensions
+COPY --from=veasel_src /src/static ./static
 RUN mkdir -p /out /tmp/no-pkgconfig \
     && PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="/tmp/no-pkgconfig" VJOBS=1 \
        v -no-parallel -cc clang -prod -d "veasel_version=${VEASEL_VERSION}" -o /out/veasel .

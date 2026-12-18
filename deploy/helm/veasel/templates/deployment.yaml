@@ -57,9 +57,13 @@ spec:
             - name: VEASEL_OIDC_CLIENT_ID
               value: {{ .Values.server.selfHosted.oidc.clientId | quote }}
             {{- end }}
-            {{- if .Values.server.selfHosted.oidc.jwksUrl }}
-            - name: VEASEL_OIDC_JWKS_URL
-              value: {{ .Values.server.selfHosted.oidc.jwksUrl | quote }}
+            {{- if .Values.server.selfHosted.oidc.es256PublicKey }}
+            - name: VEASEL_OIDC_ES256_PUBLIC_KEY
+              value: {{ .Values.server.selfHosted.oidc.es256PublicKey | quote }}
+            {{- end }}
+            {{- if .Values.server.selfHosted.oidc.jwksJson }}
+            - name: VEASEL_OIDC_JWKS_JSON
+              value: {{ .Values.server.selfHosted.oidc.jwksJson | quote }}
             {{- end }}
           envFrom:
             - secretRef:

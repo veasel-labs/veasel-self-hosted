@@ -9,3 +9,4 @@ systemd
 tests
 *.md
 *.tar.gz
+!veasel-local-src.tar.gz

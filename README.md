@@ -84,7 +84,7 @@ To terminate HTTPS automatically with Caddy (including `flush_interval -1` for u
 Veasel supports three authentication modes per organization (`sso_mode`):
 
 1. **Token (`token`)**: Scoped `vs_org_...` bearer tokens exchanged via `POST /v1/auth/session` for an `HttpOnly; SameSite=Lax` browser session cookie (`veasel_session`).
-2. **Native OIDC (`oidc`)**: Built-in V-native `HS256` and `ES256` JWT validation (`VEASEL_OIDC_ISSUER`, `VEASEL_OIDC_CLIENT_ID`, `VEASEL_OIDC_JWKS_URL`, `VEASEL_OIDC_HS256_SECRET`).
+2. **Native OIDC (`oidc`)**: Built-in V-native `HS256` and `ES256` JWT validation (`VEASEL_OIDC_ISSUER`, `VEASEL_OIDC_CLIENT_ID`, `VEASEL_OIDC_HS256_SECRET`, `VEASEL_OIDC_ES256_PUBLIC_KEY`, `VEASEL_OIDC_JWKS_JSON`).
 3. **Trusted Reverse Proxy (`proxy_header`)**: Recommended for enterprise `RS256` IdPs (Keycloak, Okta, Microsoft Entra ID, Google Workspace) via `oauth2-proxy` and Caddy `forward_auth`.
 
 Example Caddy + `oauth2-proxy` snippet:
