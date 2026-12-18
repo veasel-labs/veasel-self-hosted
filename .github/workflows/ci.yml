@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-validate:
+    name: Static & Config Validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check zero em-dashes
+        run: |
+          if grep -rn $'\xE2\x80\x94' --exclude-dir=.git .; then
+            echo "Em-dash (U+2014) found in repository files." >&2
+            exit 1
+          fi
+
+      - name: Validate shell scripts
+        run: |
+          bash -n scripts/quickstart.sh scripts/backup-restore.sh tests/compose-smoke.sh
+          shellcheck scripts/quickstart.sh scripts/backup-restore.sh tests/compose-smoke.sh
+
+      - name: Validate Docker Compose configs
+        run: |
+          cp .env.example .env
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.caddy.yml config -q
+          rm -f .env
+
+      - name: Validate Caddyfile
+        run: |
+          docker run --rm -v "${PWD}/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+
+      - name: Validate Helm chart
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - name: Run helm lint and template
+        run: |
+          helm lint deploy/helm/veasel \
+            --set secrets.apiToken=lint-token \
+            --set secrets.masterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          helm template veasel deploy/helm/veasel \
+            --set secrets.apiToken=lint-token \
+            --set secrets.masterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            --set runner.enabled=true \
+            --set runner.nodeToken=vs_node_lint >/dev/null
+
+  compose-smoke:
+    name: Docker Compose E2E Smoke
+    runs-on: ubuntu-24.04
+    needs: [lint-and-validate]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Compose smoke test
+        run: bash tests/compose-smoke.sh

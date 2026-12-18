@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+backups
+deploy
+systemd
+tests
+*.md
+*.tar.gz

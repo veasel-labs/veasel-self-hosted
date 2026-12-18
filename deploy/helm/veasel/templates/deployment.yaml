@@ -1,0 +1,95 @@
+{{- $serverTag := default .Chart.AppVersion .Values.server.image.tag -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "veasel.fullname" . }}
+  labels:
+    {{- include "veasel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.server.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "veasel.server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "veasel.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.server.podSecurityContext | nindent 8 }}
+      containers:
+        - name: veasel-server
+          image: "{{ .Values.server.image.repository }}:{{ $serverTag }}"
+          imagePullPolicy: {{ .Values.server.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.server.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.server.port }}
+              protocol: TCP
+          env:
+            - name: VEASEL_DATA_DIR
+              value: /var/lib/veasel
+            - name: VEASEL_SELF_HOSTED
+              value: "1"
+            - name: VEASEL_PUBLIC_URL
+              value: {{ .Values.server.selfHosted.publicUrl | quote }}
+            - name: VEASEL_ALLOW_HOSTS
+              value: {{ .Values.server.selfHosted.allowHosts | quote }}
+            - name: VEASEL_ALLOW_ORIGINS
+              value: {{ .Values.server.selfHosted.allowOrigins | quote }}
+            - name: VEASEL_AUTO_PROVISION_ROLE
+              value: {{ .Values.server.selfHosted.autoProvisionRole | quote }}
+            {{- if .Values.server.selfHosted.trustedProxies }}
+            - name: VEASEL_TRUSTED_PROXIES
+              value: {{ .Values.server.selfHosted.trustedProxies | quote }}
+            {{- end }}
+            {{- if .Values.server.selfHosted.oidc.issuer }}
+            - name: VEASEL_OIDC_ISSUER
+              value: {{ .Values.server.selfHosted.oidc.issuer | quote }}
+            {{- end }}
+            {{- if .Values.server.selfHosted.oidc.clientId }}
+            - name: VEASEL_OIDC_CLIENT_ID
+              value: {{ .Values.server.selfHosted.oidc.clientId | quote }}
+            {{- end }}
+            {{- if .Values.server.selfHosted.oidc.jwksUrl }}
+            - name: VEASEL_OIDC_JWKS_URL
+              value: {{ .Values.server.selfHosted.oidc.jwksUrl | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ include "veasel.secretName" . }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/veasel
+          readinessProbe:
+            httpGet:
+              path: /v1/readyz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /v1/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.server.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "veasel.pvcName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

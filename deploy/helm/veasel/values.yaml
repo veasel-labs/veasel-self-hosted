@@ -1,0 +1,113 @@
+nameOverride: ""
+fullnameOverride: ""
+
+server:
+  image:
+    repository: ghcr.io/veasel-labs/veasel-server
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  port: 4097
+
+  # SQLite WAL requires single-writer ownership per data directory.
+  # Keep replicas at 1 with Recreate deployment strategy.
+  replicas: 1
+
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+
+  persistence:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 10Gi
+
+  selfHosted:
+    publicUrl: "https://veasel.example.com"
+    allowHosts: "veasel.example.com,localhost,127.0.0.1"
+    allowOrigins: "https://veasel.example.com"
+    trustedProxies: ""
+    autoProvisionRole: "member"
+    oidc:
+      issuer: ""
+      clientId: ""
+      jwksUrl: ""
+
+  service:
+    type: ClusterIP
+    port: 4097
+    annotations: {}
+
+  ingress:
+    enabled: false
+    className: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-buffering: "off"
+      nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+      nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    host: veasel.example.com
+    path: /
+    pathType: Prefix
+    tls: []
+
+secrets:
+  # Recommended in production: create a Secret out-of-band with keys
+  # VEASEL_API_TOKEN and VEASEL_MASTER_KEY and reference its name here.
+  existingSecret: ""
+  apiToken: ""
+  masterKey: ""
+  masterKeyPrevious: ""
+  oidcHs256Secret: ""
+
+runner:
+  enabled: false
+  replicas: 1
+  image:
+    repository: ghcr.io/veasel-labs/veasel-runner
+    tag: ""
+    pullPolicy: IfNotPresent
+  labels: "linux,kubernetes"
+  projectMap: ""
+  existingSecret: ""
+  nodeToken: ""
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+  workspaceSizeLimit: 10Gi

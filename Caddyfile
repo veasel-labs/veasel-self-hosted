@@ -1,0 +1,38 @@
+# Caddy reverse proxy configuration for Veasel Code Self-Hosted
+# Provides automatic HTTPS (Let's Encrypt) and unbuffered SSE streaming.
+#
+# Set VEASEL_DOMAIN in .env (for example: veasel.example.com).
+# For local smoke validation without public DNS, defaults to localhost.
+
+{$VEASEL_DOMAIN:localhost} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Unbuffered SSE event stream (/v1/events)
+	@sse path /v1/events*
+	handle @sse {
+		reverse_proxy veasel-server:4097 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# All API and static Web UI traffic
+	handle {
+		reverse_proxy veasel-server:4097 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+}
+
+# Optional OIDC / oauth2-proxy integration pattern:
+# Route /oauth2/* to oauth2-proxy:4180, use forward_auth to validate the
+# session cookie, copy X-Auth-Request-Email to X-Forwarded-Email, and
+# configure VEASEL_TRUSTED_PROXIES with the Docker bridge CIDR (for example
+# 172.16.0.0/12). See README.md for the full oauth2-proxy setup.

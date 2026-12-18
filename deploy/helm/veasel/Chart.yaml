@@ -1,0 +1,15 @@
+apiVersion: v2
+name: veasel
+description: Self-hosted Veasel Code runtime with SQLite WAL, web console, and optional remote runner nodes.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/veasel-labs/veasel-self-hosted
+sources:
+  - https://github.com/veasel-labs/veasel
+  - https://github.com/veasel-labs/veasel-self-hosted
+keywords:
+  - veasel
+  - ai-agents
+  - coding-agent
+  - self-hosted

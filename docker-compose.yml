@@ -1,0 +1,85 @@
+# Veasel Code Self-Hosted Docker Compose Stack
+#
+# Binds strictly to 127.0.0.1 so the raw server port is never exposed directly
+# to the public internet without TLS. Use docker-compose.caddy.yml (or your
+# own reverse proxy) for HTTPS termination.
+
+name: veasel
+
+services:
+  veasel-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VEASEL_REPO: ${VEASEL_REPO:-https://github.com/veasel-labs/veasel.git}
+        VEASEL_REF: ${VEASEL_REF:-main}
+        VEASEL_VERSION: ${VEASEL_VERSION:-0.1.0-selfhosted}
+    image: ${VEASEL_SERVER_IMAGE:-veasel-server}:${VEASEL_IMAGE_TAG:-latest}
+    container_name: veasel-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${VEASEL_PORT:-4097}:4097"
+    volumes:
+      - veasel_data:/var/lib/veasel
+    environment:
+      VEASEL_DATA_DIR: /var/lib/veasel
+      VEASEL_SELF_HOSTED: ${VEASEL_SELF_HOSTED:-1}
+      VEASEL_API_TOKEN: ${VEASEL_API_TOKEN:?VEASEL_API_TOKEN must be set (generate with openssl rand -hex 32)}
+      VEASEL_MASTER_KEY: ${VEASEL_MASTER_KEY:?VEASEL_MASTER_KEY must be set (generate with openssl rand -hex 32)}
+      VEASEL_MASTER_KEY_PREVIOUS: ${VEASEL_MASTER_KEY_PREVIOUS:-}
+      VEASEL_PUBLIC_URL: ${VEASEL_PUBLIC_URL:-http://localhost:4097}
+      VEASEL_ALLOW_HOSTS: ${VEASEL_ALLOW_HOSTS:-localhost,127.0.0.1,veasel-server}
+      VEASEL_ALLOW_ORIGINS: ${VEASEL_ALLOW_ORIGINS:-http://localhost:4097,http://127.0.0.1:4097,https://localhost}
+      VEASEL_TRUSTED_PROXIES: ${VEASEL_TRUSTED_PROXIES:-}
+      VEASEL_AUTO_PROVISION_ROLE: ${VEASEL_AUTO_PROVISION_ROLE:-member}
+      VEASEL_OIDC_ISSUER: ${VEASEL_OIDC_ISSUER:-}
+      VEASEL_OIDC_CLIENT_ID: ${VEASEL_OIDC_CLIENT_ID:-}
+      VEASEL_OIDC_JWKS_URL: ${VEASEL_OIDC_JWKS_URL:-}
+      VEASEL_OIDC_HS256_SECRET: ${VEASEL_OIDC_HS256_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4097/v1/readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  veasel-runner:
+    profiles: ["runner"]
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+      args:
+        VEASEL_REPO: ${VEASEL_REPO:-https://github.com/veasel-labs/veasel.git}
+        VEASEL_REF: ${VEASEL_REF:-main}
+        VEASEL_VERSION: ${VEASEL_VERSION:-0.1.0-selfhosted}
+    image: ${VEASEL_RUNNER_IMAGE:-veasel-runner}:${VEASEL_IMAGE_TAG:-latest}
+    container_name: veasel-runner
+    restart: unless-stopped
+    depends_on:
+      veasel-server:
+        condition: service_healthy
+    volumes:
+      - veasel_runner_workspace:/workspace
+    environment:
+      VEASEL_SERVER_URL: ${VEASEL_SERVER_URL:-http://veasel-server:4097}
+      VEASEL_NODE_TOKEN: ${VEASEL_NODE_TOKEN:-}
+      VEASEL_NODE_LABELS: ${VEASEL_NODE_LABELS:-linux,docker}
+      VEASEL_NODE_PROJECT_MAP: ${VEASEL_NODE_PROJECT_MAP:-}
+      VEASEL_WORKSPACE_ROOT: /workspace
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  veasel_data:
+  veasel_runner_workspace:

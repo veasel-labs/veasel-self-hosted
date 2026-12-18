@@ -1,0 +1,54 @@
+{{- if .Values.runner.enabled -}}
+{{- $runnerTag := default .Chart.AppVersion .Values.runner.image.tag -}}
+{{- $runnerSecret := default (printf "%s-runner-secret" (include "veasel.fullname" .)) .Values.runner.existingSecret -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "veasel.fullname" . }}-runner
+  labels:
+    {{- include "veasel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runner
+spec:
+  replicas: {{ .Values.runner.replicas }}
+  selector:
+    matchLabels:
+      {{- include "veasel.runner.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "veasel.labels" . | nindent 8 }}
+        app.kubernetes.io/component: runner
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.runner.podSecurityContext | nindent 8 }}
+      containers:
+        - name: veasel-runner
+          image: "{{ .Values.runner.image.repository }}:{{ $runnerTag }}"
+          imagePullPolicy: {{ .Values.runner.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.runner.securityContext | nindent 12 }}
+          env:
+            - name: VEASEL_SERVER_URL
+              value: {{ printf "http://%s:%v" (include "veasel.fullname" .) .Values.server.service.port | quote }}
+            - name: VEASEL_WORKSPACE_ROOT
+              value: /workspace
+            - name: VEASEL_NODE_LABELS
+              value: {{ .Values.runner.labels | quote }}
+            {{- if .Values.runner.projectMap }}
+            - name: VEASEL_NODE_PROJECT_MAP
+              value: {{ .Values.runner.projectMap | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ $runnerSecret }}
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+          resources:
+            {{- toYaml .Values.runner.resources | nindent 12 }}
+      volumes:
+        - name: workspace
+          emptyDir:
+            sizeLimit: {{ .Values.runner.workspaceSizeLimit | quote }}
+{{- end -}}

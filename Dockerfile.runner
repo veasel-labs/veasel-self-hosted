@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1.7
+
+ARG VEASEL_REPO=https://github.com/veasel-labs/veasel.git
+ARG VEASEL_REF=main
+ARG VEASEL_VERSION=0.1.0-selfhosted
+
+# Stage 1: Fetch Veasel source (overrideable with `--build-context veasel_src=/path/to/veasel`)
+FROM debian:bookworm-slim AS veasel_src
+ARG VEASEL_REPO
+ARG VEASEL_REF
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        git \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+RUN git init /src \
+    && git remote add origin "${VEASEL_REPO}" \
+    && git fetch --depth 1 origin "${VEASEL_REF}" \
+    && git checkout FETCH_HEAD
+
+# Stage 2: Build V compiler and compile static-SQLite veasel binary
+FROM debian:bookworm-slim AS v-builder
+ARG VEASEL_VERSION
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        clang \
+        curl \
+        gcc \
+        git \
+        make \
+        xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=veasel_src /src/.v-version /tmp/.v-version
+RUN V_COMMIT="$(tr -d '[:space:]' < /tmp/.v-version)" \
+    && git clone https://github.com/vlang/v.git /opt/v \
+    && cd /opt/v \
+    && git checkout "${V_COMMIT}" \
+    && make \
+    && ln -sf /opt/v/v /usr/local/bin/v \
+    && v run /opt/v/vlib/db/sqlite/install_thirdparty_sqlite.vsh
+
+WORKDIR /src
+COPY --from=veasel_src /src ./
+RUN mkdir -p /out /tmp/no-pkgconfig \
+    && PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="/tmp/no-pkgconfig" VJOBS=1 \
+       v -no-parallel -cc clang -prod -d "veasel_version=${VEASEL_VERSION}" -o /out/veasel .
+
+# Stage 3: Lightweight non-root remote runner node image
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+        ripgrep \
+        tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 veasel \
+    && useradd --uid 10001 --gid 10001 --home-dir /var/lib/veasel --shell /usr/sbin/nologin veasel \
+    && mkdir -p /var/lib/veasel /workspace \
+    && chown -R veasel:veasel /var/lib/veasel /workspace
+
+COPY --from=v-builder /out/veasel /usr/local/bin/veasel
+
+ENV HOME=/var/lib/veasel \
+    VEASEL_WORKSPACE_ROOT=/workspace
+
+VOLUME ["/workspace"]
+
+USER veasel
+WORKDIR /workspace
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/bin/sh", "-ec"]
+CMD ["set -- node run --server \"${VEASEL_SERVER_URL:?VEASEL_SERVER_URL is required}\" --token \"${VEASEL_NODE_TOKEN:?VEASEL_NODE_TOKEN is required}\" --workspace-root \"${VEASEL_WORKSPACE_ROOT:-/workspace}\"; if [ -n \"${VEASEL_NODE_LABELS:-}\" ]; then set -- \"$@\" --labels \"${VEASEL_NODE_LABELS}\"; fi; if [ -n \"${VEASEL_NODE_PROJECT_MAP:-}\" ]; then set -- \"$@\" --project-map \"${VEASEL_NODE_PROJECT_MAP}\"; fi; exec /usr/local/bin/veasel \"$@\""]
