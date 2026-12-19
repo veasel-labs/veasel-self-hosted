@@ -43,6 +43,22 @@ spec:
               value: {{ .Values.server.selfHosted.allowHosts | quote }}
             - name: VEASEL_ALLOW_ORIGINS
               value: {{ .Values.server.selfHosted.allowOrigins | quote }}
+            - name: VEASEL_AUTH_MAGIC_CODE_ENABLED
+              value: {{ ternary "1" "0" .Values.server.selfHosted.authMagicCodeEnabled | quote }}
+            {{- if .Values.server.selfHosted.smtp.host }}
+            - name: VEASEL_SMTP_HOST
+              value: {{ .Values.server.selfHosted.smtp.host | quote }}
+            - name: VEASEL_SMTP_PORT
+              value: {{ .Values.server.selfHosted.smtp.port | quote }}
+            {{- end }}
+            {{- if .Values.server.selfHosted.smtp.user }}
+            - name: VEASEL_SMTP_USER
+              value: {{ .Values.server.selfHosted.smtp.user | quote }}
+            {{- end }}
+            {{- if .Values.server.selfHosted.smtp.from }}
+            - name: VEASEL_SMTP_FROM
+              value: {{ .Values.server.selfHosted.smtp.from | quote }}
+            {{- end }}
             - name: VEASEL_AUTO_PROVISION_ROLE
               value: {{ .Values.server.selfHosted.autoProvisionRole | quote }}
             {{- if .Values.server.selfHosted.trustedProxies }}

@@ -47,6 +47,12 @@ server:
     publicUrl: "https://veasel.example.com"
     allowHosts: "veasel.example.com,localhost,127.0.0.1"
     allowOrigins: "https://veasel.example.com"
+    authMagicCodeEnabled: true
+    smtp:
+      host: ""
+      port: 587
+      user: ""
+      from: ""
     trustedProxies: ""
     autoProvisionRole: "member"
     oidc:
@@ -80,6 +86,7 @@ secrets:
   masterKey: ""
   masterKeyPrevious: ""
   oidcHs256Secret: ""
+  smtpPassword: ""
 
 runner:
   enabled: false

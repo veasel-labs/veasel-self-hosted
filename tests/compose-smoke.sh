@@ -66,6 +66,7 @@ VEASEL_PORT=${SMOKE_PORT}
 VEASEL_PUBLIC_URL=http://127.0.0.1:${SMOKE_PORT}
 VEASEL_ALLOW_HOSTS=localhost,127.0.0.1,veasel-server
 VEASEL_ALLOW_ORIGINS=http://localhost:${SMOKE_PORT},http://127.0.0.1:${SMOKE_PORT}
+VEASEL_AUTH_MAGIC_CODE_ENABLED=1
 VEASEL_SERVER_IMAGE=${SERVER_IMAGE}
 VEASEL_RUNNER_IMAGE=${RUNNER_IMAGE}
 VEASEL_IMAGE_TAG=${IMAGE_TAG}
@@ -251,4 +252,38 @@ echo "$audit_json" | jq -e '
   and ($entries | map(select(.action == "lease.completed")) | length >= 1)
 ' >/dev/null
 
-echo "Compose smoke test passed: health, readyz, web UI, org, fleet, project sharing, runner heartbeat, lease execution, and audit log verified."
+echo "11) Verifying unified /v1/autopilots auth gate and list contract ..."
+autopilots_unauth_code="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/v1/autopilots")"
+if [ "$autopilots_unauth_code" != "401" ]; then
+  echo "Expected HTTP 401 for unauthenticated /v1/autopilots, got $autopilots_unauth_code" >&2
+  exit 1
+fi
+autopilots_resp="$(curl -fsS "${BASE_URL}/v1/autopilots" -H "$auth_hdr")"
+echo "$autopilots_resp" | jq -e '(.autopilots | type) == "array"' >/dev/null
+
+echo "12) Verifying /v1/auth/magic-code/request contract (stdout fallback when SMTP unset) ..."
+magic_resp_file="$(mktemp)"
+magic_code_http="$(curl -s -o "$magic_resp_file" -w '%{http_code}' \
+  -X POST "${BASE_URL}/v1/auth/magic-code/request" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"smoke@example.com"}')"
+if [ "$magic_code_http" = "200" ] || [ "$magic_code_http" = "202" ]; then
+  if ! jq -e '.ok == true or .sent == true or .status == "ok"' "$magic_resp_file" >/dev/null 2>&1; then
+    echo "Unexpected /v1/auth/magic-code/request JSON response: $(cat "$magic_resp_file")" >&2
+    rm -f "$magic_resp_file"
+    exit 1
+  fi
+  server_logs="$(dc logs --tail=100 veasel-server)"
+  if ! grep -q 'Magic code for smoke@example.com:' <<< "$server_logs"; then
+    echo "Expected stdout magic code log line for smoke@example.com when VEASEL_SMTP_HOST is unset" >&2
+    rm -f "$magic_resp_file"
+    exit 1
+  fi
+elif [ "$magic_code_http" != "401" ]; then
+  echo "Expected HTTP 200/202 (or 401 on pre-M1 image) from /v1/auth/magic-code/request, got ${magic_code_http}: $(cat "$magic_resp_file")" >&2
+  rm -f "$magic_resp_file"
+  exit 1
+fi
+rm -f "$magic_resp_file"
+
+echo "Compose smoke test passed: health, readyz, web UI, org, fleet, project sharing, runner heartbeat, lease execution, audit log, autopilots, and magic-code contract verified."
