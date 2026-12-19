@@ -1,3 +1,10 @@
+# Hardened system-level systemd unit for dedicated runner hosts.
+# For user-level boot autostart (systemd --user on Linux or LaunchAgent on macOS),
+# you can alternatively generate and manage a unit via:
+#   veasel node autostart enable --server <url> --token <vs_node_...> --workspace-root <dir>
+#   veasel node autostart status
+#   veasel node autostart disable
+
 [Unit]
 Description=Veasel Code Remote Runner Node
 Documentation=https://github.com/veasel-labs/veasel-self-hosted

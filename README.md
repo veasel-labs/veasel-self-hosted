@@ -20,6 +20,7 @@ Veasel Self-Hosted runs on a single V-native server binary (`veasel serve --self
 +-----------------------------------------------------------------+
 | veasel-server (non-root V binary + static Web UI + SQLite WAL)  |
 |  - /v1/orgs, /v1/fleets, /v1/projects/:id/sharing, /v1/audit    |
+|  - /v1/autopilots, /v1/auth/magic-code/*, /v1/auth/pkce/*      |
 |  - /v1/events (unbuffered SSE), /v1/health, /v1/readyz          |
 |  - AES-256-GCM sealed secrets (VEASEL_MASTER_KEY)               |
 +--------------------------------+--------------------------------+
@@ -62,6 +63,30 @@ curl -fsS http://127.0.0.1:4097/v1/readyz
 ```
 
 By default, `docker-compose.yml` binds `127.0.0.1:4097:4097` so the unencrypted HTTP port is never exposed directly on public interfaces.
+
+## Passwordless Email Magic-Code Onboarding & Remote CLI Pairing
+
+Self-hosted deployments enable passwordless 6-digit email magic-code login out of the box (`VEASEL_AUTH_MAGIC_CODE_ENABLED=1`):
+
+1. **Zero-dependency first-run (no SMTP server required)**: When `VEASEL_SMTP_HOST` is unset, `POST /v1/auth/magic-code/request` writes the one-time 6-digit code cleanly to container stdout:
+   ```bash
+   docker compose logs -f veasel-server | grep 'Magic code'
+   # [veasel-auth] Magic code for admin@example.com: 482910
+   ```
+   Enter the email and 6-digit code in the Web UI Auth Gate (`POST /v1/auth/magic-code/verify`) to receive an `HttpOnly; SameSite=Lax` `veasel_session` cookie.
+2. **Production SMTP delivery (optional)**: Configure `VEASEL_SMTP_HOST`, `VEASEL_SMTP_PORT` (default `587`), `VEASEL_SMTP_USER`, `VEASEL_SMTP_PASSWORD`, and `VEASEL_SMTP_FROM` in `.env` (or `server.selfHosted.smtp` and `secrets.smtpPassword` in Helm).
+3. **Remote / Headless CLI Pairing (PKCE `--remote`)**: Pair a developer workstation, SSH session, or CI VM without copying raw admin tokens:
+   ```bash
+   veasel auth login --server https://veasel.example.com --remote
+   ```
+   This prints a verification URL and user code, exchanges the S256 PKCE verifier via `/v1/auth/pkce/start` and `/v1/auth/pkce/exchange`, and saves a scoped bearer token to `~/.config/veasel/credentials.json` (mode `0600`).
+
+## Unified Autopilots (`/v1/autopilots`)
+
+Veasel Self-Hosted includes unified scheduled and webhook-driven Autopilots in Mission Control backed by `/v1/autopilots` (with backwards-compatible `/v1/automations` bridging):
+
+- Multi-trigger definitions (`cron`, `webhook`, `ci_failure`, `pr_comment`, `git`, `manual`) with IANA timezone support and live 5-run preview (`GET /v1/autopilots/:id/next-runs?count=5`).
+- HMAC-SHA256 webhook signature verification (`X-Veasel-Signature-256`), payload condition filters (`equals`, `not_equals`, `contains`, `in`, `exists`), untrusted payload XML framing, hourly sliding rate caps (`max_runs_per_hour`), 1-click delivery replay, and automatic pause on sustained 7-day failure rates.
 
 ## Docker Compose + Caddy Automatic HTTPS
 
@@ -136,6 +161,14 @@ Remote runner nodes execute shared fleet dispatches in isolated workspaces witho
      --workspace-root /var/lib/veasel-runner/workspace \
      --labels linux,gpu
    ```
+5. Enable boot autostart on a Linux (`systemd --user`) or macOS (`LaunchAgent`) runner host:
+   ```bash
+   veasel node autostart enable \
+     --server https://veasel.example.com \
+     --token vs_node_... \
+     --workspace-root /var/lib/veasel-runner/workspace
+   veasel node autostart status
+   ```
 
 ## Kubernetes (Helm Chart)
 
@@ -189,7 +222,7 @@ Use `scripts/backup-restore.sh` to create hot, WAL-consistent SQLite snapshots v
 
 ## Smoke Verification
 
-Run the isolated Docker Compose E2E verification suite (tests `/v1/health`, `/v1/readyz`, Web UI serving, org creation, shared fleet creation, project sharing, remote runner node registration, online heartbeat, and lease claim):
+Run the isolated Docker Compose E2E verification suite (tests `/v1/health`, `/v1/readyz`, Web UI serving, org creation, shared fleet creation, project sharing, remote runner node registration, online heartbeat, lease claim, `/v1/autopilots`, and `/v1/auth/magic-code/request`):
 
 ```bash
 ./tests/compose-smoke.sh

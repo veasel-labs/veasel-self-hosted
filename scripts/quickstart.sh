@@ -70,6 +70,18 @@ echo "Waiting for Veasel server readiness at http://127.0.0.1:${port}/v1/readyz 
 for _ in $(seq 1 40); do
   if curl -fsS "http://127.0.0.1:${port}/v1/readyz" >/dev/null 2>&1; then
     echo "Veasel self-hosted server is ready at http://127.0.0.1:${port}"
+    echo ""
+    echo "Next steps:"
+    echo "  1) Sign in with passwordless email magic-code in the Web UI:"
+    echo "       http://127.0.0.1:${port}"
+    if [ -z "${VEASEL_SMTP_HOST:-}" ]; then
+      echo "     (VEASEL_SMTP_HOST is unset; read the 6-digit stdout code via:"
+      echo "       docker compose logs -f veasel-server | grep 'Magic code')"
+    fi
+    echo "  2) Pair a remote or headless CLI session via PKCE:"
+    echo "       veasel auth login --server http://127.0.0.1:${port} --remote"
+    echo "  3) Enable runner node boot autostart on a Linux/macOS runner host:"
+    echo "       veasel node autostart enable --server http://127.0.0.1:${port} --token <vs_node_...> --workspace-root /var/lib/veasel-runner/workspace"
     exit 0
   fi
   sleep 2
