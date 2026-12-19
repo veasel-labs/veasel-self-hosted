@@ -218,23 +218,37 @@ echo "9) Waiting for runner node to execute and complete lease ${lease_id} ..."
 lease_done=false
 for _ in $(seq 1 30); do
   leases_json="$(curl -fsS "${BASE_URL}/v1/nodes?org_id=${org_id}&include_leases=1" -H "$auth_hdr" 2>/dev/null || true)"
-  if [ -n "$leases_json" ] && echo "$leases_json" | jq -e --arg lid "$lease_id" '
-    (.leases // []) | map(select(.id == $lid and (.status == "completed" or .status == "running" or .status == "leased"))) | length >= 1
-  ' >/dev/null 2>&1; then
-    lease_done=true
-    break
+  if [ -n "$leases_json" ]; then
+    if echo "$leases_json" | jq -e --arg lid "$lease_id" '
+      (.leases // []) | map(select(.id == $lid and .status == "completed")) | length == 1
+    ' >/dev/null 2>&1; then
+      lease_done=true
+      break
+    fi
+    if echo "$leases_json" | jq -e --arg lid "$lease_id" '
+      (.leases // []) | map(select(.id == $lid and (.status == "failed" or .status == "cancelled"))) | length >= 1
+    ' >/dev/null 2>&1; then
+      echo "Lease ${lease_id} ended in failed/cancelled state:" >&2
+      echo "$leases_json" | jq --arg lid "$lease_id" '(.leases // []) | map(select(.id == $lid))' >&2
+      dc --profile runner logs --tail=50 veasel-runner >&2 || true
+      exit 1
+    fi
   fi
   sleep 2
 done
 
 if [ "$lease_done" != "true" ]; then
-  echo "Lease ${lease_id} was not claimed by veasel-runner in time." >&2
+  echo "Lease ${lease_id} did not reach completed status in time." >&2
   dc --profile runner logs --tail=50 veasel-runner >&2 || true
   exit 1
 fi
 
-echo "10) Verifying enterprise audit log entry ..."
+echo "10) Verifying enterprise audit log entries ..."
 audit_json="$(curl -fsS "${BASE_URL}/v1/audit?org_id=${org_id}&limit=20" -H "$auth_hdr")"
-echo "$audit_json" | jq -e '(.entries // .audit // []) | map(select(.action == "fleet.launched_remote")) | length >= 1' >/dev/null
+echo "$audit_json" | jq -e '
+  (.entries // .audit // []) as $entries
+  | ($entries | map(select(.action == "fleet.launched_remote")) | length >= 1)
+  and ($entries | map(select(.action == "lease.completed")) | length >= 1)
+' >/dev/null
 
 echo "Compose smoke test passed: health, readyz, web UI, org, fleet, project sharing, runner heartbeat, lease execution, and audit log verified."
