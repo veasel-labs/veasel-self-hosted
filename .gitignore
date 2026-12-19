@@ -9,3 +9,10 @@ backups/
 *.tar.gz
 *.log
 .DS_Store
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform.lock.hcl
+__pycache__/
+*.pyc

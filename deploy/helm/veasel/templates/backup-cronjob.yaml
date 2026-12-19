@@ -1,0 +1,141 @@
+{{- if .Values.backup.enabled -}}
+{{- if not .Values.server.persistence.enabled -}}
+{{- fail "backup.enabled=true requires server.persistence.enabled=true so the CronJob can mount the SQLite data PVC." -}}
+{{- end -}}
+{{- if and (eq .Values.backup.destination.mode "s3") (not .Values.backup.image.repository) -}}
+{{- fail "backup.image.repository must be set to an image containing both sqlite3 and awscli when backup.destination.mode=s3." -}}
+{{- end -}}
+{{- $backupRepo := default .Values.server.image.repository .Values.backup.image.repository -}}
+{{- $backupTag := default (default .Chart.AppVersion .Values.server.image.tag) .Values.backup.image.tag -}}
+{{- $backupPvcName := default (printf "%s-backups" (include "veasel.fullname" .)) .Values.backup.destination.pvc.existingClaim -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "veasel.fullname" . }}-wal-backup
+  labels:
+    {{- include "veasel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ .Values.backup.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.backup.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: {{ .Values.backup.ttlSecondsAfterFinished }}
+      template:
+        metadata:
+          labels:
+            {{- include "veasel.labels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: OnFailure
+          # Co-locate with the single-writer veasel-server pod so the ReadWriteOnce
+          # data PVC can be mounted on the same node without Multi-Attach conflicts.
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      {{- include "veasel.server.selectorLabels" . | nindent 22 }}
+                  topologyKey: kubernetes.io/hostname
+          securityContext:
+            {{- toYaml .Values.server.podSecurityContext | nindent 12 }}
+          containers:
+            - name: sqlite-wal-backup
+              image: "{{ $backupRepo }}:{{ $backupTag }}"
+              imagePullPolicy: {{ .Values.backup.image.pullPolicy }}
+              securityContext:
+                {{- toYaml .Values.server.securityContext | nindent 16 }}
+              env:
+                - name: BACKUP_MODE
+                  value: {{ .Values.backup.destination.mode | quote }}
+                - name: BACKUP_RETENTION_COUNT
+                  value: {{ .Values.backup.retentionCount | quote }}
+                {{- if eq .Values.backup.destination.mode "s3" }}
+                - name: S3_BUCKET
+                  value: {{ required "backup.destination.s3.bucket must be set when backup.destination.mode=s3" .Values.backup.destination.s3.bucket | quote }}
+                - name: S3_PREFIX
+                  value: {{ .Values.backup.destination.s3.prefix | quote }}
+                {{- if .Values.backup.destination.s3.endpointUrl }}
+                - name: S3_ENDPOINT_URL
+                  value: {{ .Values.backup.destination.s3.endpointUrl | quote }}
+                {{- end }}
+                {{- end }}
+              {{- if and (eq .Values.backup.destination.mode "s3") .Values.backup.destination.s3.existingSecret }}
+              envFrom:
+                - secretRef:
+                    name: {{ .Values.backup.destination.s3.existingSecret }}
+              {{- end }}
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  DB_PATH="/var/lib/veasel/veasel.sqlite3"
+                  if [ ! -f "$DB_PATH" ]; then
+                    echo "Database not yet initialized at ${DB_PATH}; skipping snapshot."
+                    exit 0
+                  fi
+                  STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+                  WORK_DIR="$(mktemp -d /tmp/veasel-backup.XXXXXX)"
+                  trap 'rm -rf "$WORK_DIR"' EXIT
+
+                  sqlite3 "$DB_PATH" ".backup '${WORK_DIR}/veasel.sqlite3'"
+                  CHECK="$(sqlite3 "${WORK_DIR}/veasel.sqlite3" "PRAGMA integrity_check;" | tr -d '[:space:]')"
+                  if [ "$CHECK" != "ok" ]; then
+                    echo "SQLite integrity_check failed: ${CHECK}" >&2
+                    exit 1
+                  fi
+
+                  if [ -d /var/lib/veasel/plugins ]; then
+                    cp -a /var/lib/veasel/plugins "${WORK_DIR}/plugins"
+                  fi
+                  if [ -d /var/lib/veasel/uploads ]; then
+                    cp -a /var/lib/veasel/uploads "${WORK_DIR}/uploads"
+                  fi
+
+                  ARCHIVE_NAME="veasel-backup-${STAMP}.tar.gz"
+                  tar -C "$WORK_DIR" -czf "${WORK_DIR}/${ARCHIVE_NAME}" .
+                  chmod 600 "${WORK_DIR}/${ARCHIVE_NAME}"
+
+                  if [ "$BACKUP_MODE" = "s3" ]; then
+                    S3_URI="s3://${S3_BUCKET}/${S3_PREFIX}/${ARCHIVE_NAME}"
+                    if [ -n "${S3_ENDPOINT_URL:-}" ]; then
+                      aws --endpoint-url "$S3_ENDPOINT_URL" s3 cp "${WORK_DIR}/${ARCHIVE_NAME}" "$S3_URI"
+                    else
+                      aws s3 cp "${WORK_DIR}/${ARCHIVE_NAME}" "$S3_URI"
+                    fi
+                    echo "Uploaded verified WAL snapshot to ${S3_URI}"
+                  else
+                    cp "${WORK_DIR}/${ARCHIVE_NAME}" "/backups/${ARCHIVE_NAME}"
+                    chmod 600 "/backups/${ARCHIVE_NAME}"
+                    # Retain newest N local archives
+                    ls -1t /backups/veasel-backup-*.tar.gz 2>/dev/null \
+                      | awk -v keep="$BACKUP_RETENTION_COUNT" 'NR > keep' \
+                      | xargs -r rm -f
+                    echo "Stored verified WAL snapshot at /backups/${ARCHIVE_NAME}"
+                  fi
+              volumeMounts:
+                - name: data
+                  mountPath: /var/lib/veasel
+                - name: tmp
+                  mountPath: /tmp
+                {{- if eq .Values.backup.destination.mode "local" }}
+                - name: backups
+                  mountPath: /backups
+                {{- end }}
+              resources:
+                {{- toYaml .Values.backup.resources | nindent 16 }}
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: {{ include "veasel.pvcName" . }}
+            - name: tmp
+              emptyDir: {}
+            {{- if eq .Values.backup.destination.mode "local" }}
+            - name: backups
+              persistentVolumeClaim:
+                claimName: {{ $backupPvcName }}
+            {{- end }}
+{{- end -}}

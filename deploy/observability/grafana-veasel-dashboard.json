@@ -1,0 +1,176 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "title": "Server Health & Readiness (/v1/health & /v1/readyz)",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "DOWN" }, "1": { "color": "green", "text": "HEALTHY" } }, "type": "value" }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "id": 2,
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "expr": "veasel_health_up", "refId": "A" }],
+      "title": "Liveness (/v1/health)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "options": { "0": { "color": "red", "text": "NOT READY" }, "1": { "color": "green", "text": "READY" } }, "type": "value" }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "id": 3,
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "expr": "veasel_ready_up", "refId": "A" }],
+      "title": "SQLite WAL Readiness (/v1/readyz)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "s" }
+      },
+      "gridPos": { "h": 4, "w": 12, "x": 12, "y": 1 },
+      "id": 4,
+      "targets": [
+        { "expr": "veasel_health_latency_seconds", "legendFormat": "/v1/health", "refId": "A" },
+        { "expr": "veasel_ready_latency_seconds", "legendFormat": "/v1/readyz", "refId": "B" }
+      ],
+      "title": "Probe Latency",
+      "type": "timeseries"
+    },
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 },
+      "id": 5,
+      "title": "Remote Runner Nodes & Leases",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 },
+      "id": 6,
+      "targets": [
+        { "expr": "sum by (status) (veasel_runner_nodes_total)", "legendFormat": "{{status}}", "refId": "A" }
+      ],
+      "title": "Runner Nodes by Status",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 6 },
+      "id": 7,
+      "targets": [
+        { "expr": "sum by (status) (veasel_runner_leases_total)", "legendFormat": "{{status}}", "refId": "A" }
+      ],
+      "title": "Runner Dispatch Leases by Status",
+      "type": "timeseries"
+    },
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 12 },
+      "id": 8,
+      "title": "Autopilots & 7d Runs",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 0, "y": 13 },
+      "id": 9,
+      "targets": [
+        { "expr": "sum(veasel_autopilots_total{enabled=\"true\",auto_paused=\"false\"})", "legendFormat": "active", "refId": "A" },
+        { "expr": "sum(veasel_autopilots_total{auto_paused=\"true\"})", "legendFormat": "auto_paused", "refId": "B" }
+      ],
+      "title": "Autopilots (Active vs Auto-Paused)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 8, "y": 13 },
+      "id": 10,
+      "targets": [
+        { "expr": "veasel_analytics_runs_7d", "legendFormat": "total_runs", "refId": "A" },
+        { "expr": "veasel_analytics_failed_runs_7d", "legendFormat": "failed_runs", "refId": "B" }
+      ],
+      "title": "Runs (Trailing 7d)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 13 },
+      "id": 11,
+      "targets": [
+        { "expr": "veasel_autopilot_consecutive_failures", "legendFormat": "{{name}}", "refId": "A" }
+      ],
+      "title": "Autopilot Consecutive Failures",
+      "type": "bargauge"
+    },
+    {
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+      "id": 12,
+      "title": "Token Usage & Governance Budgets",
+      "type": "row"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 19 },
+      "id": 13,
+      "targets": [
+        { "expr": "veasel_usage_tokens_total", "legendFormat": "{{token_type}}", "refId": "A" }
+      ],
+      "title": "Cumulative Tokens by Type",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 19 },
+      "id": 14,
+      "targets": [
+        { "expr": "veasel_analytics_cost_cents_7d / 100", "legendFormat": "7d spend (USD)", "refId": "A" }
+      ],
+      "title": "7d Budget Spend (USD)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "veasel-prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 19 },
+      "id": 15,
+      "targets": [
+        { "expr": "sum by (scope_kind, action_on_trip) (veasel_budget_policies_total{enabled=\"true\"})", "legendFormat": "{{scope_kind}} / {{action_on_trip}}", "refId": "A" }
+      ],
+      "title": "Enabled Governance Budget Policies",
+      "type": "stat"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": ["veasel", "self-hosted", "observability"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "title": "Veasel Self-Hosted Operations",
+  "uid": "veasel-self-hosted-ops",
+  "version": 1
+}

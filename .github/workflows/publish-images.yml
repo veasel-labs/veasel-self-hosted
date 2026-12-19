@@ -1,0 +1,209 @@
+name: Publish Multi-Arch OCI Images
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      veasel_ref:
+        description: "Immutable Veasel tag or commit SHA in veasel-labs/veasel (e.g. v0.150.0-next.0)"
+        required: true
+        type: string
+      veasel_sha:
+        description: "Expected 40-char commit SHA for fail-closed tag verification (optional on tag push)"
+        required: false
+        default: ""
+        type: string
+      push_images:
+        description: "Push signed images and attestations to GHCR"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: publish-images-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  SERVER_IMAGE: ghcr.io/veasel-labs/veasel-server
+  RUNNER_IMAGE: ghcr.io/veasel-labs/veasel-runner
+
+jobs:
+  resolve-source:
+    name: Resolve Immutable Veasel Ref
+    runs-on: ubuntu-24.04
+    outputs:
+      veasel_ref: ${{ steps.resolve.outputs.veasel_ref }}
+      veasel_sha: ${{ steps.resolve.outputs.veasel_sha }}
+      veasel_version: ${{ steps.resolve.outputs.veasel_version }}
+      image_tag: ${{ steps.resolve.outputs.image_tag }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      should_push: ${{ steps.resolve.outputs.should_push }}
+    steps:
+      - name: Resolve and verify immutable veasel-labs/veasel commit SHA
+        id: resolve
+        shell: bash
+        env:
+          INPUT_REF: ${{ inputs.veasel_ref }}
+          INPUT_SHA: ${{ inputs.veasel_sha }}
+          INPUT_PUSH: ${{ inputs.push_images }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            target_ref="$GITHUB_REF_NAME"
+            should_push="true"
+          else
+            target_ref="$INPUT_REF"
+            should_push="${INPUT_PUSH:-false}"
+          fi
+
+          if [ -z "$target_ref" ] || [ "$target_ref" = "main" ]; then
+            echo "Refusing mutable branch ref '${target_ref}'; specify an immutable release tag or 40-char SHA." >&2
+            exit 1
+          fi
+
+          if [[ "$target_ref" =~ ^[0-9a-f]{40}$ ]]; then
+            resolved_sha="$target_ref"
+          else
+            # Dereference annotated tags first (^{}), falling back to lightweight tag ref
+            resolved_sha="$(git ls-remote --tags https://github.com/veasel-labs/veasel.git "refs/tags/${target_ref}^{}" | awk '{print $1}')"
+            if [ -z "$resolved_sha" ]; then
+              resolved_sha="$(git ls-remote --tags https://github.com/veasel-labs/veasel.git "refs/tags/${target_ref}" | awk '{print $1}')"
+            fi
+          fi
+
+          if ! [[ "$resolved_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Failed to resolve immutable 40-char SHA for veasel-labs/veasel ref '${target_ref}'." >&2
+            exit 1
+          fi
+
+          if [ -n "$INPUT_SHA" ] && [ "$INPUT_SHA" != "$resolved_sha" ]; then
+            echo "Mismatch: expected SHA ${INPUT_SHA}, resolved ${resolved_sha} for ${target_ref}." >&2
+            exit 1
+          fi
+
+          if [[ "$target_ref" =~ ^[0-9a-f]{40}$ ]]; then
+            veasel_version="0.0.0-${resolved_sha:0:12}"
+            image_tag="sha-${resolved_sha:0:12}"
+            is_prerelease="true"
+          else
+            veasel_version="${target_ref#v}"
+            image_tag="${target_ref}"
+            if [[ "$veasel_version" == *-* ]]; then
+              is_prerelease="true"
+            else
+              is_prerelease="false"
+            fi
+          fi
+          {
+            echo "veasel_ref=${resolved_sha}"
+            echo "veasel_sha=${resolved_sha}"
+            echo "veasel_version=${veasel_version}"
+            echo "image_tag=${image_tag}"
+            echo "is_prerelease=${is_prerelease}"
+            echo "should_push=${should_push}"
+          } >> "$GITHUB_OUTPUT"
+
+  build-and-publish:
+    name: Build & Attest (${{ matrix.target }})
+    needs: [resolve-source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: server
+            dockerfile: Dockerfile
+            image: ghcr.io/veasel-labs/veasel-server
+          - target: runner
+            dockerfile: Dockerfile.runner
+            image: ghcr.io/veasel-labs/veasel-runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: needs.resolve-source.outputs.should_push == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract OCI metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ matrix.image }}
+          tags: |
+            type=raw,value=${{ needs.resolve-source.outputs.image_tag }}
+            type=raw,value=sha-${{ needs.resolve-source.outputs.veasel_sha }}
+            type=raw,value=latest,enable=${{ needs.resolve-source.outputs.is_prerelease == 'false' }}
+
+      - name: Build and push multi-arch OCI image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ needs.resolve-source.outputs.should_push == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VEASEL_REPO=https://github.com/veasel-labs/veasel.git
+            VEASEL_REF=${{ needs.resolve-source.outputs.veasel_sha }}
+            VEASEL_VERSION=${{ needs.resolve-source.outputs.veasel_version }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Generate SPDX SBOM
+        if: needs.resolve-source.outputs.should_push == 'true'
+        uses: anchore/sbom-action@v0.17.9
+        with:
+          image: ${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: veasel-${{ matrix.target }}.spdx.json
+
+      - name: Upload SPDX SBOM artifact
+        if: needs.resolve-source.outputs.should_push == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: veasel-${{ matrix.target }}-sbom
+          path: veasel-${{ matrix.target }}.spdx.json
+          retention-days: 30
+
+      - name: Attest SLSA build provenance
+        if: needs.resolve-source.outputs.should_push == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ matrix.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Install Cosign
+        if: needs.resolve-source.outputs.should_push == 'true'
+        uses: sigstore/cosign-installer@v3.7.0
+
+      - name: Sign OCI manifest with Cosign keyless OIDC
+        if: needs.resolve-source.outputs.should_push == 'true'
+        run: |
+          cosign sign --yes "${{ matrix.image }}@${{ steps.build.outputs.digest }}"

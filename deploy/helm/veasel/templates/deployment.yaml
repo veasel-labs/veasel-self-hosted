@@ -1,4 +1,16 @@
 {{- $serverTag := default .Chart.AppVersion .Values.server.image.tag -}}
+{{- $allowHosts := .Values.server.selfHosted.allowHosts -}}
+{{- if .Values.runner.enabled -}}
+{{- $svcHost := include "veasel.fullname" . -}}
+{{- $svcFqdn := printf "%s.%s.svc.cluster.local" $svcHost .Release.Namespace -}}
+{{- $allowList := splitList "," $allowHosts -}}
+{{- if not (has $svcHost $allowList) -}}
+{{- $allowHosts = printf "%s,%s" $allowHosts $svcHost -}}
+{{- end -}}
+{{- if not (has $svcFqdn $allowList) -}}
+{{- $allowHosts = printf "%s,%s" $allowHosts $svcFqdn -}}
+{{- end -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -40,7 +52,7 @@ spec:
             - name: VEASEL_PUBLIC_URL
               value: {{ .Values.server.selfHosted.publicUrl | quote }}
             - name: VEASEL_ALLOW_HOSTS
-              value: {{ .Values.server.selfHosted.allowHosts | quote }}
+              value: {{ $allowHosts | quote }}
             - name: VEASEL_ALLOW_ORIGINS
               value: {{ .Values.server.selfHosted.allowOrigins | quote }}
             - name: VEASEL_AUTH_MAGIC_CODE_ENABLED
@@ -91,6 +103,9 @@ spec:
             httpGet:
               path: /v1/readyz
               port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
             initialDelaySeconds: 3
             periodSeconds: 5
             timeoutSeconds: 3
@@ -99,6 +114,9 @@ spec:
             httpGet:
               path: /v1/health
               port: http
+              httpHeaders:
+                - name: Host
+                  value: localhost
             initialDelaySeconds: 10
             periodSeconds: 15
             timeoutSeconds: 5

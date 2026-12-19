@@ -18,7 +18,7 @@ jobs:
 
       - name: Check zero em-dashes
         run: |
-          if grep -rn $'\xE2\x80\x94' --exclude-dir=.git .; then
+          if grep -rn $'\xE2\x80\x94' --exclude-dir=.git --exclude-dir=.terraform .; then
             echo "Em-dash (U+2014) found in repository files." >&2
             exit 1
           fi
@@ -28,11 +28,42 @@ jobs:
           bash -n scripts/quickstart.sh scripts/backup-restore.sh tests/compose-smoke.sh
           shellcheck scripts/quickstart.sh scripts/backup-restore.sh tests/compose-smoke.sh
 
+      - name: Validate Python and JSON manifests
+        run: |
+          python3 -m py_compile deploy/observability/veasel-exporter.py
+          python3 - <<'PY'
+          import glob, json, sys
+          for path in sorted(glob.glob("deploy/**/*.json", recursive=True)):
+              with open(path, "r", encoding="utf-8") as fh:
+                  json.load(fh)
+              print(f"JSON OK: {path}")
+          PY
+
+      - name: Validate YAML manifests
+        run: |
+          python3 - <<'PY'
+          import glob, sys
+          try:
+              import yaml
+          except ImportError:
+              sys.exit("PyYAML not installed")
+          paths = sorted(glob.glob("deploy/**/*.y*ml", recursive=True) + glob.glob(".github/**/*.y*ml", recursive=True))
+          for path in paths:
+              if "/templates/" in path:
+                  continue
+              with open(path, "r", encoding="utf-8") as fh:
+                  list(yaml.safe_load_all(fh))
+              print(f"YAML OK: {path}")
+          PY
+
       - name: Validate Docker Compose configs
         run: |
           cp .env.example .env
           docker compose -f docker-compose.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.caddy.yml config -q
+          docker compose -f docker-compose.yml -f deploy/homelab/docker-compose.tailscale.yml config -q
+          docker compose -f docker-compose.yml -f deploy/observability/docker-compose.observability.yml config -q
+          docker compose --env-file .env -f deploy/homelab/casaos-app.yaml config -q
           rm -f .env
 
       - name: Validate Caddyfile
@@ -54,6 +85,30 @@ jobs:
             --set secrets.masterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
             --set runner.enabled=true \
             --set runner.nodeToken=vs_node_lint >/dev/null
+          helm template veasel deploy/helm/veasel \
+            --set secrets.apiToken=lint-token \
+            --set secrets.masterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            --set backup.enabled=true >/dev/null
+          helm template veasel deploy/helm/veasel \
+            --set secrets.apiToken=lint-token \
+            --set secrets.masterKey=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+            --set backup.enabled=true \
+            --set backup.destination.mode=s3 \
+            --set backup.destination.s3.bucket=veasel-backups-test \
+            --set backup.image.repository=ghcr.io/veasel-labs/veasel-backup \
+            --set backup.image.tag=latest >/dev/null
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.12.1"
+          terraform_wrapper: false
+      - name: Validate AWS OpenTofu / Terraform module
+        working-directory: deploy/opentofu/aws
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
 
   compose-smoke:
     name: Docker Compose E2E Smoke

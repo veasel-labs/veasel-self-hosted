@@ -1,0 +1,48 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: veasel
+  namespace: veasel
+spec:
+  interval: 10m
+  chart:
+    spec:
+      chart: deploy/helm/veasel
+      reconcileStrategy: Revision
+      sourceRef:
+        kind: GitRepository
+        name: veasel-self-hosted
+        namespace: flux-system
+  install:
+    createNamespace: true
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  # Enforce SQLite WAL single-writer invariants:
+  # - server.replicas=1 (chart Deployment enforces strategy.type: Recreate)
+  # - ReadWriteOnce PVC
+  values:
+    server:
+      replicas: 1
+      persistence:
+        enabled: true
+        accessModes:
+          - ReadWriteOnce
+        size: 20Gi
+      selfHosted:
+        publicUrl: https://veasel.example.com
+        allowHosts: veasel.example.com,localhost,127.0.0.1
+        allowOrigins: https://veasel.example.com
+        authMagicCodeEnabled: true
+      ingress:
+        enabled: true
+        className: nginx
+        host: veasel.example.com
+    secrets:
+      existingSecret: veasel-secrets
+    backup:
+      enabled: true
+      schedule: "0 3 * * *"

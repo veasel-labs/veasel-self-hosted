@@ -1,0 +1,18 @@
+{{- if and .Values.backup.enabled (eq .Values.backup.destination.mode "local") (not .Values.backup.destination.pvc.existingClaim) -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "veasel.fullname" . }}-backups
+  labels:
+    {{- include "veasel.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backup
+spec:
+  accessModes:
+    {{- toYaml .Values.backup.destination.pvc.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.backup.destination.pvc.size | quote }}
+  {{- if .Values.backup.destination.pvc.storageClass }}
+  storageClassName: {{ .Values.backup.destination.pvc.storageClass | quote }}
+  {{- end }}
+{{- end -}}

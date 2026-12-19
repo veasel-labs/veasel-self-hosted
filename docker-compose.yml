@@ -19,7 +19,7 @@ services:
     container_name: veasel-server
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${VEASEL_PORT:-4097}:4097"
+      - "${VEASEL_BIND_HOST:-127.0.0.1}:${VEASEL_PORT:-4097}:4097"
     volumes:
       - veasel_data:/var/lib/veasel
     environment:

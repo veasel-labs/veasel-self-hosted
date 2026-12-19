@@ -1,0 +1,72 @@
+name: veasel
+services:
+  veasel-server:
+    image: ghcr.io/veasel-labs/veasel-server:latest
+    container_name: veasel-server
+    restart: unless-stopped
+    ports:
+      - target: 4097
+        published: "4097"
+        protocol: tcp
+    environment:
+      VEASEL_DATA_DIR: /var/lib/veasel
+      VEASEL_SELF_HOSTED: "1"
+      VEASEL_API_TOKEN: ${VEASEL_API_TOKEN:?Set VEASEL_API_TOKEN (openssl rand -hex 32)}
+      VEASEL_MASTER_KEY: ${VEASEL_MASTER_KEY:?Set VEASEL_MASTER_KEY (openssl rand -hex 32)}
+      VEASEL_PUBLIC_URL: ${VEASEL_PUBLIC_URL:-http://casaos.local:4097}
+      VEASEL_ALLOW_HOSTS: ${VEASEL_ALLOW_HOSTS:-casaos.local,localhost,127.0.0.1}
+      VEASEL_ALLOW_ORIGINS: ${VEASEL_ALLOW_ORIGINS:-http://casaos.local:4097,http://localhost:4097}
+      VEASEL_AUTH_MAGIC_CODE_ENABLED: "1"
+      VEASEL_MODEL_PROVIDER: ${VEASEL_MODEL_PROVIDER:-}
+      VEASEL_MODEL: ${VEASEL_MODEL:-}
+      VEASEL_MODEL_BASE_URL: ${VEASEL_MODEL_BASE_URL:-http://host.docker.internal:11434/v1}
+      VEASEL_MODEL_API_KEY: ${VEASEL_MODEL_API_KEY:-ollama}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - type: bind
+        source: /DATA/AppData/veasel/data
+        target: /var/lib/veasel
+    security_opt:
+      - no-new-privileges:true
+    x-casaos:
+      envs:
+        - container: VEASEL_API_TOKEN
+          description:
+            en_us: Operator API token (generate with openssl rand -hex 32)
+        - container: VEASEL_MASTER_KEY
+          description:
+            en_us: 32-byte AES-256-GCM master key (generate with openssl rand -hex 32)
+        - container: VEASEL_PUBLIC_URL
+          description:
+            en_us: Canonical LAN or Tailscale URL for Veasel Web UI
+        - container: VEASEL_MODEL_BASE_URL
+          description:
+            en_us: Optional OpenAI-compatible local endpoint (Ollama or llama.v)
+        - container: VEASEL_MODEL
+          description:
+            en_us: Optional default local model ID (e.g. qwen3:32b)
+      ports:
+        - container: "4097"
+          description:
+            en_us: Veasel Web UI and HTTP/SSE API port
+      volumes:
+        - container: /var/lib/veasel
+          description:
+            en_us: Persistent SQLite WAL database, uploads, and plugins
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: veasel-server
+  description:
+    en_us: Single-binary V agentic engineering platform with embedded SQLite WAL (zero Postgres or Redis required).
+  tagline:
+    en_us: Lean self-hosted AI coding studio, ops board, and remote runner hub.
+  developer: Veasel Labs
+  author: Veasel Labs
+  title:
+    en_us: Veasel Self-Hosted
+  category: Developer
+  port_map: "4097"
+  index: /

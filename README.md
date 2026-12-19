@@ -1,6 +1,6 @@
 # Veasel Code Self-Hosted
 
-Production deployment kit for running [Veasel Code](https://github.com/veasel-labs/veasel) on your own infrastructure with multi-user organizations, RBAC, shared agent fleets and squads, project sharing, and remote runner nodes.
+Production deployment kit for running [Veasel Code](https://github.com/veasel-labs/veasel) on your own hardware, home lab, Kubernetes cluster, or cloud infrastructure with multi-user organizations, RBAC, shared agent fleets, unified Autopilots, project sharing, and remote runner nodes.
 
 Licensed under the MIT License. Zero telemetry.
 
@@ -8,11 +8,13 @@ Licensed under the MIT License. Zero telemetry.
 
 Veasel Self-Hosted runs on a single V-native server binary (`veasel serve --self-hosted`) backed by embedded SQLite WAL (`veasel.sqlite3`) and serving the bundled Web UI (`--web-dir /app/web`). There is no external PostgreSQL, Redis, or Node/Go sidecar server required.
 
-```
+Because SQLite WAL uses a single-writer lock on `/var/lib/veasel`, always run **one** `veasel-server` writer (`replicas: 1` with `strategy.type: Recreate` in Kubernetes; single EBS-backed EC2 instance on AWS) and scale execution horizontally using stateless Remote Runner Nodes.
+
+```text
                          HTTPS / TLS (443)
                                  |
                     +------------+------------+
-                    |  Caddy / Reverse Proxy  |
+                    | Caddy / Tailscale / ALB |
                     |  (optional oauth2-proxy)|
                     +------------+------------+
                                  | HTTP (127.0.0.1:4097)
@@ -34,13 +36,24 @@ Veasel Self-Hosted runs on a single V-native server binary (`veasel serve --self
                     +-------------------------+
 ```
 
+## Choose Your Deployment Path
+
+| Audience | Recommended Path | Entry Point |
+|---|---|---|
+| **Individuals** | Local Docker Compose or bare-metal binary | [`./scripts/quickstart.sh`](./scripts/quickstart.sh) |
+| **Home Labs** | Tailscale Serve HTTPS, CasaOS, Proxmox LXC, Raspberry Pi ARM64, Ollama / `llama.v` | [`deploy/homelab/`](./deploy/homelab/README.md) |
+| **Teams & Enterprises** | Docker Compose + Caddy TLS + OIDC/Magic-Code + Remote Runner Nodes | [`docker-compose.caddy.yml`](./docker-compose.caddy.yml) |
+| **Cloud (AWS)** | Lean single-writer EC2 + EBS + Caddy/ALB TLS + S3 WAL backups (OpenTofu/Terraform) | [`deploy/opentofu/aws/`](./deploy/opentofu/aws/README.md) |
+| **Kubernetes & GitOps** | Helm chart + scheduled WAL backup `CronJob` + ArgoCD / Flux v2 | [`deploy/helm/veasel/`](./deploy/helm/veasel/) & [`deploy/gitops/`](./deploy/gitops/README.md) |
+| **Observability** | Veasel JSON exporter + OpenTelemetry Collector + Prometheus + Grafana | [`deploy/observability/`](./deploy/observability/README.md) |
+
 ## Zero Telemetry Guarantee
 
 - Neither `veasel-server` nor `veasel-runner` sends analytics, crash pings, usage telemetry, or license checks to Veasel Labs or any third party.
 - All Web UI fonts and assets are bundled locally at build time (zero external CDN font requests).
 - Outbound network traffic occurs only for configured LLM providers, git remotes, explicit MCP servers, or webhook/OIDC endpoints you configure.
 
-## Quickstart (Docker Compose)
+## Individuals: Quickstart (Docker Compose)
 
 Prerequisites: Docker 24+ (with Docker Compose v2+), `openssl`, and `curl`.
 
@@ -64,7 +77,23 @@ curl -fsS http://127.0.0.1:4097/v1/readyz
 
 By default, `docker-compose.yml` binds `127.0.0.1:4097:4097` so the unencrypted HTTP port is never exposed directly on public interfaces.
 
-## Passwordless Email Magic-Code Onboarding & Remote CLI Pairing
+## Home Labs (Tailscale, CasaOS, Proxmox LXC, Raspberry Pi & Local AI)
+
+Veasel's single V binary and embedded SQLite WAL store require no PostgreSQL or Redis containers, making it ideal for Raspberry Pi 4/5 (`linux/arm64`), mini-PCs, NAS appliances, and unprivileged Proxmox LXC containers.
+
+See [`deploy/homelab/README.md`](./deploy/homelab/README.md) for complete guides covering:
+
+- **Tailscale Serve HTTPS sidecar** (`deploy/homelab/docker-compose.tailscale.yml`): zero router port-forwarding HTTPS on your tailnet.
+- **CasaOS / ZimaOS import** (`deploy/homelab/casaos-app.yaml`): multi-arch AMD64/ARM64 app manifest.
+- **Proxmox VE LXC** and **Raspberry Pi ARM64**: systemd and native container setup.
+- **Local AI inference**: `VEASEL_MODEL_BASE_URL`, `VEASEL_MODEL_PROVIDER`, `VEASEL_MODEL`, and `VEASEL_MODEL_API_KEY` for Ollama, `llama.v`, vLLM, and llama.cpp.
+
+```bash
+# Tailscale HTTPS + optional local Ollama container
+docker compose -f docker-compose.yml -f deploy/homelab/docker-compose.tailscale.yml up -d
+```
+
+## Teams: Passwordless Magic-Code Onboarding & Remote CLI Pairing
 
 Self-hosted deployments enable passwordless 6-digit email magic-code login out of the box (`VEASEL_AUTH_MAGIC_CODE_ENABLED=1`):
 
@@ -170,7 +199,16 @@ Remote runner nodes execute shared fleet dispatches in isolated workspaces witho
    veasel node autostart status
    ```
 
-## Kubernetes (Helm Chart)
+## Cloud Infrastructure (AWS OpenTofu / Terraform)
+
+A lean AWS infrastructure module is provided at [`deploy/opentofu/aws/`](./deploy/opentofu/aws/README.md):
+
+- **Single-writer EC2 + EBS:** Dedicated encrypted `gp3` EBS data volume mounted at `/var/lib/veasel` (never a multi-writer ASG).
+- **Flexible TLS:** Caddy automatic HTTPS (`tls_mode = "caddy"`) or AWS ALB + ACM TLS 1.3 (`tls_mode = "alb"`).
+- **Automated S3 WAL backups:** Encrypted, versioned S3 bucket + systemd timer running `sqlite3 .backup` and `PRAGMA integrity_check;`.
+- **Optional Runner Node:** Provision an isolated `enable_runner_node = true` compute node with least-privilege IAM and SSM Session Manager access.
+
+## Kubernetes (Helm Chart & GitOps)
 
 A production Helm chart is located at `deploy/helm/veasel/`:
 
@@ -185,10 +223,28 @@ helm upgrade --install veasel ./deploy/helm/veasel \
   --set server.selfHosted.allowHosts="veasel.example.com,localhost,127.0.0.1" \
   --set server.selfHosted.allowOrigins="https://veasel.example.com" \
   --set server.ingress.enabled=true \
-  --set server.ingress.host=veasel.example.com
+  --set server.ingress.host=veasel.example.com \
+  --set backup.enabled=true
 ```
 
-Note: Because SQLite WAL uses a single-writer lock on `/var/lib/veasel`, the chart defaults `server.replicas` to `1` with `strategy.type: Recreate`.
+Note: Because SQLite WAL uses a single-writer lock on `/var/lib/veasel`, the chart defaults `server.replicas` to `1` with `strategy.type: Recreate` and a `ReadWriteOnce` PVC.
+
+For declarative GitOps deployments enforcing those same invariants, see [`deploy/gitops/README.md`](./deploy/gitops/README.md):
+
+- **ArgoCD:** [`deploy/gitops/argocd/application.yaml`](./deploy/gitops/argocd/application.yaml)
+- **Flux v2:** [`deploy/gitops/flux/gitrepository.yaml`](./deploy/gitops/flux/gitrepository.yaml) and [`deploy/gitops/flux/helmrelease.yaml`](./deploy/gitops/flux/helmrelease.yaml)
+
+## Observability (OpenTelemetry, Prometheus & Grafana)
+
+A complete self-hosted observability overlay lives under [`deploy/observability/`](./deploy/observability/README.md):
+
+- `veasel-exporter.py`: Polls `/v1/health`, `/v1/readyz`, `/v1/nodes?include_leases=1`, `/v1/autopilots`, `/v1/usage`, `/v1/analytics/summary`, and `/v1/governance/budgets`.
+- `otel-collector.yaml`: OpenTelemetry Collector receiving OTLP (`4317`/`4318`) and scraping `veasel-exporter`.
+- `prometheus.yml` & `grafana-veasel-dashboard.json`: Ready-to-use scrape targets and pre-provisioned Grafana dashboard tracking liveness, SQLite WAL readiness, Runner Node leases, Autopilot runs, and token/budget consumption.
+
+```bash
+docker compose -f docker-compose.yml -f deploy/observability/docker-compose.observability.yml up -d
+```
 
 ## Systemd (Bare-Metal Linux)
 
@@ -219,6 +275,12 @@ Use `scripts/backup-restore.sh` to create hot, WAL-consistent SQLite snapshots v
 # Target a bare-metal systemd data directory instead of Docker
 ./scripts/backup-restore.sh backup --data-dir /var/lib/veasel
 ```
+
+In Kubernetes, enable the scheduled WAL backup `CronJob` via `--set backup.enabled=true` (supports either a local `ReadWriteOnce` backup PVC or S3-compatible object storage).
+
+## OCI Supply Chain & Multi-Arch Images
+
+[`.github/workflows/publish-images.yml`](./.github/workflows/publish-images.yml) builds multi-arch (`linux/amd64`, `linux/arm64`) images for `ghcr.io/veasel-labs/veasel-server` and `ghcr.io/veasel-labs/veasel-runner` pinned to immutable `veasel` release tags/SHAs, attaches SPDX SBOMs (`anchore/sbom-action` + Buildx `sbom: true`) and SLSA build provenance (`actions/attest-build-provenance`), and signs published digests keyless with Cosign.
 
 ## Smoke Verification
 

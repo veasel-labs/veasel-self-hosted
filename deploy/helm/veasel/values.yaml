@@ -119,3 +119,40 @@ runner:
       cpu: 2000m
       memory: 2Gi
   workspaceSizeLimit: 10Gi
+
+backup:
+  # Opt-in scheduled SQLite WAL backup CronJob (`sqlite3 .backup` + `PRAGMA integrity_check;`).
+  enabled: false
+  schedule: "0 3 * * *"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  ttlSecondsAfterFinished: 86400
+  retentionCount: 7
+  image:
+    # Defaults to server.image when empty (veasel-server includes sqlite3).
+    # For destination.mode: s3, set repository/tag to an image with both sqlite3 and awscli
+    # (for example an internal image built with alpine + sqlite + aws-cli).
+    repository: ""
+    tag: ""
+    pullPolicy: IfNotPresent
+  destination:
+    # "local" writes verified tar.gz archives to a backup PVC; "s3" uploads via awscli.
+    mode: local
+    pvc:
+      existingClaim: ""
+      storageClass: ""
+      accessModes:
+        - ReadWriteOnce
+      size: 20Gi
+    s3:
+      bucket: ""
+      prefix: "veasel-backups"
+      endpointUrl: ""
+      existingSecret: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi

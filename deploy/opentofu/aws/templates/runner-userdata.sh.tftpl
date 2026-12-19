@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends \
+  awscli \
+  ca-certificates \
+  curl \
+  docker.io
+
+systemctl enable --now docker
+
+mkdir -p /var/lib/veasel-runner/workspace /etc/veasel
+chown -R 10001:10001 /var/lib/veasel-runner
+
+NODE_TOKEN=""
+if [ -n "${runner_node_token_ssm_parameter}" ]; then
+  NODE_TOKEN="$(aws ssm get-parameter --region "${aws_region}" --name "${runner_node_token_ssm_parameter}" --with-decryption --query 'Parameter.Value' --output text 2>/dev/null || true)"
+fi
+
+cat > /etc/veasel/runner.env <<EOF
+VEASEL_SERVER_URL=${server_url}
+VEASEL_NODE_TOKEN=$${NODE_TOKEN}
+VEASEL_NODE_LABELS=${runner_labels}
+VEASEL_WORKSPACE_ROOT=/workspace
+EOF
+chmod 600 /etc/veasel/runner.env
+
+if [ -n "$NODE_TOKEN" ]; then
+  docker pull "${veasel_runner_image}:${veasel_image_tag}"
+  docker run -d \
+    --name veasel-runner \
+    --restart unless-stopped \
+    --security-opt no-new-privileges:true \
+    --cap-drop ALL \
+    --env-file /etc/veasel/runner.env \
+    -v /var/lib/veasel-runner/workspace:/workspace \
+    "${veasel_runner_image}:${veasel_image_tag}"
+else
+  echo "VEASEL_NODE_TOKEN not populated; populate /etc/veasel/runner.env and start veasel-runner manually."
+fi

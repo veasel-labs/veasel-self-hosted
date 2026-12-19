@@ -1,0 +1,50 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: veasel
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/veasel-labs/veasel-self-hosted.git
+    targetRevision: main
+    path: deploy/helm/veasel
+    helm:
+      releaseName: veasel
+      # Enforce SQLite WAL single-writer invariants:
+      # - server.replicas=1 (chart Deployment enforces strategy.type: Recreate)
+      # - ReadWriteOnce PVC
+      valuesObject:
+        server:
+          replicas: 1
+          persistence:
+            enabled: true
+            accessModes:
+              - ReadWriteOnce
+            size: 20Gi
+          selfHosted:
+            publicUrl: https://veasel.example.com
+            allowHosts: veasel.example.com,localhost,127.0.0.1
+            allowOrigins: https://veasel.example.com
+            authMagicCodeEnabled: true
+          ingress:
+            enabled: true
+            className: nginx
+            host: veasel.example.com
+        secrets:
+          existingSecret: veasel-secrets
+        backup:
+          enabled: true
+          schedule: "0 3 * * *"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: veasel
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
