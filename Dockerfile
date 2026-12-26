@@ -69,6 +69,7 @@ RUN V_COMMIT="$(tr -d '[:space:]' < /tmp/.v-version)" \
 
 WORKDIR /src
 COPY --from=veasel_src /src/*.v /src/*.c /src/*.h /src/v.mod /src/.v-version ./
+COPY --from=veasel_src /src/bundled ./bundled
 COPY --from=veasel_src /src/extensions ./extensions
 COPY --from=veasel_src /src/static ./static
 RUN mkdir -p /out /tmp/no-pkgconfig \
