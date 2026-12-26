@@ -51,11 +51,14 @@ RUN V_COMMIT="$(tr -d '[:space:]' < /tmp/.v-version)" \
 
 WORKDIR /src
 COPY --from=veasel_src /src/*.v /src/*.c /src/*.h /src/v.mod /src/.v-version ./
+COPY --from=veasel_src /src/bundled ./bundled
 COPY --from=veasel_src /src/extensions ./extensions
 COPY --from=veasel_src /src/static ./static
 RUN mkdir -p /out /tmp/no-pkgconfig \
+    && V_EXTRA_FLAGS="" \
+    && if v help build 2>&1 | grep -q 'max-generic-instances'; then V_EXTRA_FLAGS="-max-generic-instances 16384"; fi \
     && PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="/tmp/no-pkgconfig" VJOBS=1 \
-       v -no-parallel -cc clang -prod -d "veasel_version=${VEASEL_VERSION}" -o /out/veasel .
+       v -no-parallel -cc clang -prod ${V_EXTRA_FLAGS} -d "veasel_version=${VEASEL_VERSION}" -o /out/veasel .
 
 # Stage 3: Lightweight non-root remote runner node image
 FROM debian:bookworm-slim AS runtime
