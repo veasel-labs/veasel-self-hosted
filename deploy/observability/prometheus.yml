@@ -16,3 +16,13 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["otel-collector:8889"]
+
+  # Optional: scrape Veasel's built-in vlib/metrics Prometheus endpoint directly.
+  # Requires bearer authentication when VEASEL_API_TOKEN is configured.
+  # - job_name: veasel-native
+  #   metrics_path: /v1/metrics
+  #   authorization:
+  #     type: Bearer
+  #     credentials_file: /etc/prometheus/veasel-api-token
+  #   static_configs:
+  #     - targets: ["veasel:4097"]
