@@ -114,10 +114,10 @@ jobs:
             echo "should_push=${should_push}"
           } >> "$GITHUB_OUTPUT"
 
-  build-and-publish:
-    name: Build & Attest (${{ matrix.target }})
+  build-platform:
+    name: Build (${{ matrix.target }} / ${{ matrix.arch }})
     needs: [resolve-source]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: true
@@ -126,14 +126,29 @@ jobs:
           - target: server
             dockerfile: Dockerfile
             image: ghcr.io/veasel-labs/veasel-server
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - target: server
+            dockerfile: Dockerfile
+            image: ghcr.io/veasel-labs/veasel-server
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
           - target: runner
             dockerfile: Dockerfile.runner
             image: ghcr.io/veasel-labs/veasel-runner
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - target: runner
+            dockerfile: Dockerfile.runner
+            image: ghcr.io/veasel-labs/veasel-runner
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -156,35 +171,112 @@ jobs:
             type=raw,value=sha-${{ needs.resolve-source.outputs.veasel_sha }}
             type=raw,value=latest,enable=${{ needs.resolve-source.outputs.is_prerelease == 'false' }}
 
-      - name: Build and push multi-arch OCI image
+      - name: Build native ${{ matrix.platform }} OCI image
         id: build
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64,linux/arm64
-          push: ${{ needs.resolve-source.outputs.should_push == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
+          outputs: ${{ needs.resolve-source.outputs.should_push == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', matrix.image) || 'type=cacheonly' }}
           build-args: |
             VEASEL_REPO=https://github.com/veasel-labs/veasel.git
             VEASEL_REF=${{ needs.resolve-source.outputs.veasel_sha }}
             VEASEL_VERSION=${{ needs.resolve-source.outputs.veasel_version }}
           sbom: true
           provenance: mode=max
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch }}
+
+      - name: Export platform digest
+        if: needs.resolve-source.outputs.should_push == 'true'
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - name: Upload platform digest
+        if: needs.resolve-source.outputs.should_push == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.target }}-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-and-attest:
+    name: Merge & Attest (${{ matrix.target }})
+    needs: [resolve-source, build-platform]
+    if: needs.resolve-source.outputs.should_push == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: server
+            image: ghcr.io/veasel-labs/veasel-server
+          - target: runner
+            image: ghcr.io/veasel-labs/veasel-runner
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download platform digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: digests-${{ matrix.target }}-*
+          merge-multiple: true
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Extract OCI metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ matrix.image }}
+          tags: |
+            type=raw,value=${{ needs.resolve-source.outputs.image_tag }}
+            type=raw,value=sha-${{ needs.resolve-source.outputs.veasel_sha }}
+            type=raw,value=latest,enable=${{ needs.resolve-source.outputs.is_prerelease == 'false' }}
+
+      - name: Create and push multi-arch OCI manifest
+        id: merge
+        env:
+          IMAGE: ${{ matrix.image }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          tag_args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && tag_args+=(-t "$tag")
+          done <<< "$TAGS"
+          sources=()
+          for f in /tmp/digests/*; do
+            sources+=("${IMAGE}@sha256:$(basename "$f")")
+          done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
+          first_tag="$(printf '%s\n' "$TAGS" | head -n 1)"
+          digest="$(docker buildx imagetools inspect "$first_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Generate SPDX SBOM
-        if: needs.resolve-source.outputs.should_push == 'true'
         uses: anchore/sbom-action@v0.17.9
         with:
-          image: ${{ matrix.image }}@${{ steps.build.outputs.digest }}
+          image: ${{ matrix.image }}@${{ steps.merge.outputs.digest }}
           format: spdx-json
           output-file: veasel-${{ matrix.target }}.spdx.json
 
       - name: Upload SPDX SBOM artifact
-        if: needs.resolve-source.outputs.should_push == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: veasel-${{ matrix.target }}-sbom
@@ -192,18 +284,15 @@ jobs:
           retention-days: 30
 
       - name: Attest SLSA build provenance
-        if: needs.resolve-source.outputs.should_push == 'true'
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ matrix.image }}
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ steps.merge.outputs.digest }}
           push-to-registry: true
 
       - name: Install Cosign
-        if: needs.resolve-source.outputs.should_push == 'true'
         uses: sigstore/cosign-installer@v3.7.0
 
       - name: Sign OCI manifest with Cosign keyless OIDC
-        if: needs.resolve-source.outputs.should_push == 'true'
         run: |
-          cosign sign --yes "${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+          cosign sign --yes "${{ matrix.image }}@${{ steps.merge.outputs.digest }}"
