@@ -49,6 +49,10 @@ spec:
               value: /var/lib/veasel
             - name: VEASEL_SELF_HOSTED
               value: "1"
+            {{- if .Values.server.selfHosted.uiPreset }}
+            - name: VEASEL_UI_PRESET
+              value: {{ .Values.server.selfHosted.uiPreset | quote }}
+            {{- end }}
             - name: VEASEL_PUBLIC_URL
               value: {{ .Values.server.selfHosted.publicUrl | quote }}
             - name: VEASEL_ALLOW_HOSTS
