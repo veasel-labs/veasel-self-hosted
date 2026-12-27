@@ -47,6 +47,7 @@ server:
     publicUrl: "https://veasel.example.com"
     allowHosts: "veasel.example.com,localhost,127.0.0.1"
     allowOrigins: "https://veasel.example.com"
+    uiPreset: "executive"
     authMagicCodeEnabled: true
     smtp:
       host: ""

@@ -25,6 +25,7 @@ services:
     environment:
       VEASEL_DATA_DIR: /var/lib/veasel
       VEASEL_SELF_HOSTED: ${VEASEL_SELF_HOSTED:-1}
+      VEASEL_UI_PRESET: ${VEASEL_UI_PRESET:-executive}
       VEASEL_API_TOKEN: ${VEASEL_API_TOKEN:?VEASEL_API_TOKEN must be set (generate with openssl rand -hex 32)}
       VEASEL_MASTER_KEY: ${VEASEL_MASTER_KEY:?VEASEL_MASTER_KEY must be set (generate with openssl rand -hex 32)}
       VEASEL_MASTER_KEY_PREVIOUS: ${VEASEL_MASTER_KEY_PREVIOUS:-}
